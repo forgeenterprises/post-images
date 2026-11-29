@@ -1,0 +1,55 @@
+name: Fetch post images
+
+# Drop a text file into queue/ with one line per image:
+#   <file-name.jpg> <download-url>
+# This workflow downloads each image into images/, removes the queue file
+# and commits the result, so every image gets a permanent raw link.
+
+on:
+  push:
+    branches: [main]
+    paths: ['queue/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fetch-images
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download queued images
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p images
+          for q in queue/*.txt; do
+            while read -r name url; do
+              [ -z "${name:-}" ] && continue
+              case "$name" in \#*) continue ;; esac
+              if ! [[ "$name" =~ ^[A-Za-z0-9._-]+\.(jpg|jpeg|png)$ ]]; then
+                echo "Skipping unsafe file name: $name"; continue
+              fi
+              echo "Fetching $name"
+              curl -fsSL --retry 3 -o "images/$name" "$url"
+            done < "$q"
+            git rm -q "$q"
+          done
+
+      - name: Commit images
+        run: |
+          git config user.name "post-images-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add images
+          if git diff --cached --quiet; then
+            echo "Nothing new to commit"
+          else
+            git commit -m "Add fetched post images"
+            git push
+          fi
